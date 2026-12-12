@@ -1,9 +1,21 @@
 import { TEXT_COLORS, count, glyph } from "./cards.js";
 import { Game, MODES, MODE_ORDER, formatTime, type Card, type Mode } from "./game.js";
 import { Graphics, type Placement } from "./graphics.js";
+import { computeStats, finishedGames, gameLength, timeAgo } from "./history.js";
 import type { InputEvent, KeyEvent } from "./input.js";
 import { Screen, type Rect, type Style } from "./screen.js";
-import { loadSettings, loadStats, modeStats, saveSettings, saveStats, type Settings } from "./storage.js";
+import {
+  appendGame,
+  gameRecord,
+  loadHistory,
+  loadSettings,
+  loadStats,
+  modeStats,
+  saveSettings,
+  saveStats,
+  type GameRecord,
+  type Settings,
+} from "./storage.js";
 import { SYNC_END, SYNC_START, type Caps, type Terminal } from "./terminal.js";
 
 /**
@@ -50,7 +62,11 @@ export interface AppOptions {
   graphics: boolean;
   caps: Caps;
   startMode?: Mode;
+  /** Open the history screen instead of the menu. */
+  startHistory?: boolean;
 }
+
+type View = "menu" | "game" | "history" | "record";
 
 interface BoardLayout {
   slots: Rect[];
@@ -117,9 +133,21 @@ function layoutBoard(n: number, area: Rect, o: LayoutOptions): BoardLayout | nul
 }
 
 export class App {
-  private view: "menu" | "game" = "menu";
+  private view: View = "menu";
   private menuIndex = 0;
   private game: Game | null = null;
+  /** Whether the current game has been written to the history file. */
+  private saved = false;
+  // history screen
+  private history: GameRecord[] = [];
+  private histMode = 0;
+  private histRow = 0;
+  private histScroll = 0;
+  private histRows = 1;
+  // one past game
+  private record: GameRecord | null = null;
+  private recordScroll = 0;
+  private recordRows = 1;
   private message: Message | null = null;
   private confirmLeave = false;
   private result: { newBest: boolean; best?: number } | null = null;
@@ -143,11 +171,13 @@ export class App {
     process.stdout.on("resize", this.onResize);
     this.timer = setInterval(() => this.render(), 200);
     if (this.opts.startMode) this.startGame(this.opts.startMode);
+    else if (this.opts.startHistory) this.openHistory();
     this.render();
     return new Promise((resolve) => (this.resolveExit = resolve));
   }
 
   private quit(): void {
+    this.saveGame();
     clearInterval(this.timer);
     this.term.off(this.onInput);
     process.stdout.off("resize", this.onResize);
@@ -165,7 +195,9 @@ export class App {
   private onInput = (e: InputEvent) => {
     if (e.type === "reply") return;
     if (e.type === "mouse") {
-      if (e.action === "press" && e.button === 0) {
+      if (e.action === "wheel") {
+        this.scroll(e.button === 0 ? -1 : 1);
+      } else if (e.action === "press" && e.button === 0) {
         for (let i = this.hits.length - 1; i >= 0; i--) {
           const { rect: r, action } = this.hits[i];
           if (e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h) {
@@ -178,6 +210,10 @@ export class App {
       return this.quit();
     } else if (this.view === "menu") {
       this.menuKey(e);
+    } else if (this.view === "history") {
+      this.historyKey(e);
+    } else if (this.view === "record") {
+      this.recordKey(e);
     } else {
       this.gameKey(e);
     }
@@ -193,7 +229,41 @@ export class App {
     else if (/^[1-9]$/.test(e.name) && +e.name <= n) {
       this.menuIndex = +e.name - 1;
       this.startGame(MODE_ORDER[this.menuIndex]);
-    } else if (e.name === "q" || e.name === "escape") this.quit();
+    } else if (e.name === "h") this.openHistory();
+    else if (e.name === "q" || e.name === "escape") this.quit();
+  }
+
+  private historyKey(e: KeyEvent): void {
+    const n = MODE_ORDER.length;
+    const page = Math.max(1, this.histRows - 1);
+    if (e.name === "left" || e.name === "right") {
+      this.setHistMode((this.histMode + (e.name === "left" ? n - 1 : 1)) % n);
+    } else if (/^[1-9]$/.test(e.name) && +e.name <= n) this.setHistMode(+e.name - 1);
+    else if (e.name === "up" || e.name === "k") this.histRow--;
+    else if (e.name === "down" || e.name === "j") this.histRow++;
+    else if (e.name === "pageup") this.histRow -= page;
+    else if (e.name === "pagedown") this.histRow += page;
+    else if (e.name === "home" || e.name === "g") this.histRow = 0;
+    else if (e.name === "end" || e.name === "G") this.histRow = Infinity;
+    else if (e.name === "enter" || e.name === " ") this.openRecord(this.histRow);
+    else if (e.name === "escape" || e.name === "q" || e.name === "h") this.toMenu();
+  }
+
+  private recordKey(e: KeyEvent): void {
+    const page = Math.max(1, this.recordRows - 1);
+    if (e.name === "up" || e.name === "k") this.recordScroll--;
+    else if (e.name === "down" || e.name === "j") this.recordScroll++;
+    else if (e.name === "pageup") this.recordScroll -= page;
+    else if (e.name === "pagedown" || e.name === " ") this.recordScroll += page;
+    else if (e.name === "home" || e.name === "g") this.recordScroll = 0;
+    else if (e.name === "end" || e.name === "G") this.recordScroll = Infinity;
+    else if (e.name === "escape" || e.name === "q" || e.name === "backspace") this.view = "history";
+  }
+
+  private scroll(dir: number): void {
+    if (this.view === "history") this.histRow += dir;
+    else if (this.view === "record") this.recordScroll += dir * 3;
+    if (this.resolveExit) this.render();
   }
 
   private gameKey(e: KeyEvent): void {
@@ -249,8 +319,17 @@ export class App {
     this.message = { text, style, until: Date.now() + ms };
   }
 
+  /** Append the current game to the history, once. Unfinished games are saved as abandoned. */
+  saveGame(): void {
+    if (!this.game || this.saved) return;
+    this.saved = true;
+    appendGame(gameRecord(this.game));
+  }
+
   private startGame(mode: Mode): void {
+    this.saveGame();
     this.game = new Game(mode);
+    this.saved = false;
     this.view = "game";
     this.message = null;
     this.confirmLeave = false;
@@ -272,9 +351,36 @@ export class App {
     this.result = { newBest, best: ms.best };
     this.message = null;
     saveStats(this.stats);
+    this.saveGame();
+  }
+
+  private openHistory(): void {
+    this.history = loadHistory();
+    this.view = "history";
+    this.histRow = 0;
+    this.histScroll = 0;
+  }
+
+  private setHistMode(i: number): void {
+    this.histMode = i;
+    this.histRow = 0;
+    this.histScroll = 0;
+  }
+
+  private get histGames(): GameRecord[] {
+    return finishedGames(this.history, MODE_ORDER[this.histMode]);
+  }
+
+  private openRecord(row: number): void {
+    const game = this.histGames[row];
+    if (!game) return;
+    this.record = game;
+    this.recordScroll = 0;
+    this.view = "record";
   }
 
   private toMenu(): void {
+    this.saveGame();
     this.view = "menu";
     this.game = null;
     this.message = null;
@@ -293,6 +399,10 @@ export class App {
       scr.center(0, W, Math.floor(H / 2), "Please make the terminal larger", S.bad);
     } else if (this.view === "menu") {
       this.drawMenu(scr, placements);
+    } else if (this.view === "history") {
+      this.drawHistory(scr);
+    } else if (this.view === "record") {
+      this.drawRecord(scr);
     } else {
       this.drawGame(scr, placements);
     }
@@ -398,7 +508,7 @@ export class App {
       y += 2;
     });
 
-    scr.center(0, W, H - 2, "↑↓ choose   enter play   1-4 quick start   q quit", S.dim);
+    scr.center(0, W, H - 2, "↑↓ choose   enter play   1-4 quick start   h history   q quit", S.dim);
     const mode = this.gfx ? "kitty graphics" : "text cards";
     scr.text(W - mode.length - 1, H - 1, mode, S.dim);
   }
@@ -493,5 +603,146 @@ export class App {
     const by = area.y + Math.floor((area.h - boxH) / 2);
     scr.box({ x: bx, y: by, w: boxW, h: boxH }, S.border);
     lines.forEach(([text, style], i) => scr.center(bx, boxW, by + 2 + i, text, style));
+  }
+
+  // ---------------------------------------------------------------- history
+
+  /** Header shared by the history screens; returns the content column and width. */
+  private historyFrame(scr: Screen, title: string, help: string): { x0: number; w: number } {
+    const { w: W, h: H } = scr;
+    const x = scr.text(1, 0, " TRIO ", S.badge);
+    scr.text(x + 1, 0, title, S.bold);
+    scr.center(0, W, H - 1, help, S.dim);
+    const w = Math.min(W - 4, 72);
+    return { x0: Math.floor((W - w) / 2), w };
+  }
+
+  private drawHistory(scr: Screen): void {
+    const H = scr.h;
+    const { x0, w } = this.historyFrame(
+      scr,
+      "History",
+      "←→ mode   ↑↓ choose   enter view game   esc back   ^C quit",
+    );
+    const mode = MODE_ORDER[this.histMode];
+    const info = MODES[mode];
+    const games = this.histGames;
+    const st = computeStats(games);
+    const nouns = info.noun + "s";
+
+    // Statistics, with a mode selector on the right
+    let y = 2;
+    scr.text(x0, y, "Statistics", S.bold);
+    const sel = `‹ ${info.name.padEnd(7)} ›`;
+    const sx = x0 + w - sel.length;
+    scr.text(sx, y, sel, S.accent);
+    const n = MODE_ORDER.length;
+    this.hits.push({ rect: { x: sx, y, w: 2, h: 1 }, action: () => this.setHistMode((this.histMode + n - 1) % n) });
+    this.hits.push({ rect: { x: sx + sel.length - 2, y, w: 2, h: 1 }, action: () => this.setHistMode((this.histMode + 1) % n) });
+    y++;
+
+    const na = "N/A";
+    const has = st.finishedGames > 0;
+    const lines: [string, string][] = [
+      ["Finished games", String(st.finishedGames)],
+      [`Total ${nouns}`, String(st.totalSets)],
+      [`Average ${nouns} per game`, has ? (st.totalSets / st.finishedGames).toFixed(2) : na],
+      ["Fastest game", has ? formatTime(st.fastestTime, true) : na],
+      ["Average game length", has ? formatTime(st.totalTime / st.finishedGames, true) : na],
+    ];
+    const boxed = H >= 22;
+    if (boxed) scr.box({ x: x0, y, w, h: lines.length + 2 }, S.border);
+    const lx = x0 + (boxed ? 2 : 0);
+    lines.forEach(([label, value], i) => {
+      const xx = scr.text(lx, y + (boxed ? 1 : 0) + i, `${label}: `);
+      scr.text(xx, y + (boxed ? 1 : 0) + i, value, S.bold);
+    });
+    y += lines.length + (boxed ? 3 : 1);
+
+    // Finished games table
+    scr.text(x0, y++, "Finished Games", S.bold);
+    if (games.length === 0) {
+      scr.text(x0, y, "No games in this category.", S.dim);
+      return;
+    }
+    const cols = [x0 + 2, x0 + 13, x0 + 26, x0 + 40];
+    const header = ["Mode", `Num. ${info.noun[0].toUpperCase()}${nouns.slice(1)}`, "Length", "Created"];
+    header.forEach((h, i) => scr.text(cols[i], y, h, S.dim));
+    y++;
+
+    const rows = Math.max(1, H - 2 - y);
+    this.histRows = rows;
+    this.histRow = Math.max(0, Math.min(games.length - 1, this.histRow));
+    if (this.histRow < this.histScroll) this.histScroll = this.histRow;
+    if (this.histRow >= this.histScroll + rows) this.histScroll = this.histRow - rows + 1;
+    this.histScroll = Math.max(0, Math.min(this.histScroll, games.length - rows));
+
+    const now = Date.now();
+    for (let r = 0; r < rows; r++) {
+      const i = this.histScroll + r;
+      const g = games[i];
+      if (!g) break;
+      const active = i === this.histRow;
+      const style = active ? S.accent : undefined;
+      scr.text(x0, y + r, active ? "›" : " ", S.accent);
+      scr.text(cols[0], y + r, MODES[g.mode].name, active ? S.accent : S.info);
+      scr.text(cols[1], y + r, String(g.events.length), style);
+      scr.text(cols[2], y + r, formatTime(gameLength(g), true), style);
+      scr.text(cols[3], y + r, timeAgo(g.startedAt, now), active ? S.accent : S.dim);
+      this.hits.push({ rect: { x: x0, y: y + r, w, h: 1 }, action: () => this.openRecord(i) });
+    }
+    if (games.length > rows) {
+      const pos = `${this.histScroll + 1}–${Math.min(games.length, this.histScroll + rows)} of ${games.length}`;
+      scr.text(x0 + w - pos.length, y - 1, pos, S.dim);
+    }
+  }
+
+  /** One past game: when it was played and every group found, with times. */
+  private drawRecord(scr: Screen): void {
+    const g = this.record!;
+    const H = scr.h;
+    const info = MODES[g.mode];
+    const { x0, w } = this.historyFrame(scr, `${info.name} game`, "↑↓ scroll   esc back   ^C quit");
+
+    const played = new Date(g.startedAt).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    let y = 2;
+    scr.text(x0, y, played);
+    const summary = `length ${formatTime(gameLength(g), true)}   ${info.noun}s ${g.events.length}`;
+    scr.text(x0 + w - summary.length, y, summary, S.bold);
+    y += 2;
+
+    const cols = [x0, x0 + 5, x0 + 16, x0 + 27];
+    ["#", "Time", "Split", "Cards"].forEach((h, i) => scr.text(cols[i], y, h, S.dim));
+    y++;
+
+    const rows = Math.max(1, H - 2 - y);
+    this.recordRows = rows;
+    this.recordScroll = Math.max(0, Math.min(this.recordScroll, g.events.length - rows));
+    let prev = g.startedAt;
+    g.events.forEach((e, i) => {
+      const split = e.time - prev;
+      prev = e.time;
+      const r = i - this.recordScroll;
+      if (r < 0 || r >= rows) return;
+      const yy = y + r;
+      scr.text(cols[0], yy, String(i + 1), S.dim);
+      scr.text(cols[1], yy, formatTime(e.time - g.startedAt, true));
+      scr.text(cols[2], yy, "+" + formatTime(split, true), S.dim);
+      let x = cols[3];
+      e.cards.forEach((card, k) => {
+        // ultra groups are two pairs
+        if (k === 2 && e.cards.length === 4) x = scr.text(x, yy, "· ", S.dim);
+        const str = glyph(card).repeat(count(card));
+        scr.text(x, yy, str, { fg: TEXT_COLORS[+card[0]], bold: true });
+        x += 5;
+      });
+    });
+    if (g.events.length > rows) {
+      const pos = `${this.recordScroll + 1}–${Math.min(g.events.length, this.recordScroll + rows)} of ${g.events.length}`;
+      scr.text(x0 + w - pos.length, y - 1, pos, S.dim);
+    }
   }
 }

@@ -1,10 +1,11 @@
-/** Local persistence: best times and display settings, under ~/.config/trio-tui. */
+/** Local persistence: game history, best times and display settings, under ~/.config/trio-tui. */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import type { Mode } from "./game.js";
+import type { Card, Game, GameEvent, Mode } from "./game.js";
 
 const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "trio-tui");
 
@@ -41,6 +42,71 @@ export const saveStats = (stats: Stats): void => writeJson("stats.json", stats);
 
 export function modeStats(stats: Stats, mode: Mode): ModeStats {
   return (stats[mode] ??= { played: 0, completed: 0 });
+}
+
+// ---------------------------------------------------------------- history
+
+/**
+ * Every game ever played, one JSON object per line in games.jsonl (append-only, no limit).
+ * Times are epoch ms. `deck` plus `events` replays the game exactly.
+ */
+export interface GameRecord {
+  id: string;
+  mode: Mode;
+  startedAt: number;
+  /** When the last group was found; null if the game was abandoned. */
+  endedAt: number | null;
+  /** When an unfinished game was left (menu, quit, or terminal closed). */
+  abandonedAt?: number;
+  /** The shuffled deck the game started from. */
+  deck: Card[];
+  /** Each group found, with its timestamp. */
+  events: GameEvent[];
+  /** Timestamp of each hint reveal. */
+  hints: number[];
+}
+
+const HISTORY = "games.jsonl";
+
+export function gameRecord(game: Game, now: number = Date.now()): GameRecord {
+  return {
+    id: randomUUID(),
+    mode: game.mode,
+    startedAt: game.startedAt,
+    endedAt: game.endedAt,
+    ...(game.over ? {} : { abandonedAt: now }),
+    deck: [...game.deck],
+    events: game.events,
+    hints: game.hintTimes,
+  };
+}
+
+export function appendGame(record: GameRecord): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, HISTORY), JSON.stringify(record) + "\n");
+  } catch {
+    // persistence is best-effort
+  }
+}
+
+export function loadHistory(): GameRecord[] {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, HISTORY), "utf8");
+  } catch {
+    return [];
+  }
+  const games: GameRecord[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      games.push(JSON.parse(line));
+    } catch {
+      // skip a line torn by a crash
+    }
+  }
+  return games;
 }
 
 // --------------------------------------------------------------- settings

@@ -93,3 +93,26 @@ test("hints reveal up to group size", () => {
   assert.equal(g.hinted.length, 4);
   assert.ok(checkUltra(...(g.hinted as [string, string, string, string])));
 });
+
+test("deck and events replay a game exactly", () => {
+  for (const mode of MODE_ORDER) {
+    const g = autoplay(mode, 11);
+    assert.equal(g.events.length, g.found);
+    assert.equal(g.events.at(-1)!.time, g.endedAt);
+    // replay: a game dealt from the recorded deck accepts the recorded groups in order
+    const r = new Game(mode, undefined, g.startedAt, g.deck);
+    for (const e of g.events) {
+      let last: ReturnType<Game["pick"]> = { kind: "none" };
+      for (const c of e.cards) last = r.pick(c, e.time);
+      assert.equal(last.kind, "found", `${mode} replay`);
+    }
+    assert.equal(r.endedAt, g.endedAt);
+  }
+});
+
+test("hint timestamps are recorded", () => {
+  const g = new Game("classic", seeded(9), 0);
+  g.hint(5);
+  g.hint(7);
+  assert.deepEqual(g.hintTimes, [5, 7]);
+});

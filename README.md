@@ -6,6 +6,7 @@ every feature (color, shape, shading, count) is all the same or all different.
 ```sh
 npx trio-tui          # menu
 npx trio-tui chain    # jump straight into a mode
+npx trio-tui history  # statistics and past games
 ```
 
 Cards are drawn as images in terminals that support the kitty graphics protocol
@@ -32,7 +33,16 @@ Each card shows its key (or click a card). The keys match the web version's QWER
 `esc` clears the selection (press again to leave), `/` reveals a hint, and
 `ctrl+c` quits. Hinted runs don't count toward best times.
 
-Best times and layout settings are stored in `~/.config/trio-tui/`.
+Best times and layout settings are stored in `~/.config/trio-tui/`. Every game,
+finished or not, is appended to `games.jsonl` there (one JSON object per line, no
+limit): the mode, start and completion times, the shuffled deck, each group found
+with its timestamp, and hint timestamps. That is enough to replay any game.
+
+Press `h` in the menu for your history: per-mode statistics (finished games,
+total groups, average groups per game, fastest game, average length) and a list
+of finished games. Open one to see every group found, with its time and split.
+Like the web version's profile page, only finished games played without hints
+are counted.
 
 ## Development
 

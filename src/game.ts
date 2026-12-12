@@ -140,6 +140,14 @@ export type PickResult =
   | { kind: "found"; cards: Card[] }
   | { kind: "wrong"; message: string };
 
+/** One group found during a game. */
+export interface GameEvent {
+  /** Epoch ms when the group was submitted. */
+  time: number;
+  /** The group as submitted (ultra: two pairs; chain: reused card first). */
+  cards: Card[];
+}
+
 export class Game {
   readonly mode: Mode;
   /** All cards still in play: the board (first `boardSize`) then the draw pile. */
@@ -151,15 +159,25 @@ export class Game {
   found = 0;
   hintLevel = 0;
   hintsUsed = 0;
+  /** Epoch ms of each hint reveal. */
+  readonly hintTimes: number[] = [];
+  /** Every group found, in order. With `deck`, enough to replay the whole game. */
+  readonly events: GameEvent[] = [];
+  /** The shuffled deck the game started from. */
+  readonly deck: readonly Card[];
   readonly startedAt: number;
   endedAt: number | null = null;
 
-  constructor(mode: Mode, rng: () => number = Math.random, now: number = Date.now()) {
+  /** Pass `deck` (a recorded `Game.deck`) to replay a game; otherwise one is shuffled with `rng`. */
+  constructor(mode: Mode, rng: () => number = Math.random, now: number = Date.now(), deck?: readonly Card[]) {
     this.mode = mode;
-    let deck = shuffle(allCards(), rng);
-    if (mode === "junior") deck = deck.filter((c) => c[2] === "0");
-    this.current = deck;
-    this.boardSize = boardSizeFor(deck, mode, 12, []);
+    if (!deck) {
+      deck = shuffle(allCards(), rng);
+      if (mode === "junior") deck = deck.filter((c) => c[2] === "0");
+    }
+    this.current = [...deck];
+    this.deck = [...deck];
+    this.boardSize = boardSizeFor(this.current, mode, 12, []);
     this.startedAt = now;
   }
 
@@ -196,11 +214,12 @@ export class Game {
   }
 
   /** Reveal one more card of a valid group. Returns false if nothing more to reveal. */
-  hint(): boolean {
+  hint(now: number = Date.now()): boolean {
     if (this.over || this.hintLevel >= this.info.size) return false;
     if (!findGroup(this.board, this.mode, this.lastSet)) return false;
     this.hintLevel++;
     this.hintsUsed++;
+    this.hintTimes.push(now);
     return true;
   }
 
@@ -270,6 +289,7 @@ export class Game {
 
   private apply(group: Card[], removed: Card[], now: number): void {
     removeCards(this.current, removed);
+    this.events.push({ time: now, cards: [...group] });
     this.found++;
     this.hintLevel = 0;
     const minSize = Math.max(this.boardSize - removed.length, 12);

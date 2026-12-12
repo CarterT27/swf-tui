@@ -7,9 +7,10 @@ const VERSION = typeof __VERSION__ === "string" ? __VERSION__ : "dev";
 
 const HELP = `trio-tui ${VERSION}: find matching card groups in your terminal
 
-Usage: trio-tui [mode] [options]
+Usage: trio-tui [mode | history] [options]
 
 Modes: ${MODE_ORDER.join(", ")}   (start straight into a game)
+history   show statistics and past games
 
 Options:
   --text        draw cards with text, even if kitty graphics are available
@@ -19,6 +20,7 @@ Options:
 
 In game: press the key shown on a card (or click it) to select it.
   esc  clear selection / leave game     /  hint     ctrl+c  quit
+In the menu, h opens your history.
 `;
 
 async function main(): Promise<void> {
@@ -35,7 +37,8 @@ async function main(): Promise<void> {
   const forceGraphics = args.includes("--graphics");
   const positional = args.filter((a) => !a.startsWith("-"));
   let startMode: Mode | undefined;
-  if (positional[0]) {
+  const startHistory = positional[0] === "history";
+  if (positional[0] && !startHistory) {
     if (!(MODE_ORDER as string[]).includes(positional[0])) {
       process.stderr.write(`Unknown mode "${positional[0]}". Choose one of: ${MODE_ORDER.join(", ")}\n`);
       process.exitCode = 2;
@@ -51,7 +54,11 @@ async function main(): Promise<void> {
   }
 
   const term = new Terminal();
-  const restore = () => term.stop();
+  let app: App | undefined;
+  const restore = () => {
+    app?.saveGame();
+    term.stop();
+  };
   process.on("exit", restore);
   for (const sig of ["SIGTERM", "SIGHUP"] as const) {
     process.on(sig, () => {
@@ -73,7 +80,8 @@ async function main(): Promise<void> {
   term.usesGraphics = graphics;
   if (caps.kittyKeyboard) term.enableKittyKeyboard();
 
-  await new App(term, { graphics, caps, startMode }).run();
+  app = new App(term, { graphics, caps, startMode, startHistory });
+  await app.run();
   restore();
   process.exit(0);
 }
