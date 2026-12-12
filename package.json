@@ -1,10 +1,10 @@
 {
-  "name": "trio-tui",
+  "name": "swf-tui",
   "version": "0.1.0",
   "description": "A fast single-player card-matching game for the terminal, with kitty graphics support",
   "type": "module",
   "bin": {
-    "trio-tui": "dist/cli.js"
+    "swf-tui": "dist/cli.js"
   },
   "files": [
     "dist"

@@ -1,4 +1,4 @@
-/** Local persistence: game history, best times and display settings, under ~/.config/trio-tui. */
+/** Local persistence: game history, best times and display settings, under ~/.config/swf-tui. */
 
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import type { Card, Game, GameEvent, Mode } from "./game.js";
 
-const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "trio-tui");
+const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "swf-tui");
 
 function readJson<T>(name: string, fallback: T): T {
   try {

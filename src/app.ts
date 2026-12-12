@@ -519,7 +519,7 @@ export class App {
     const info = g.info;
 
     // header
-    let x = scr.text(1, 0, " TRIO ", S.badge);
+    let x = scr.text(1, 0, " SWF ", S.badge);
     scr.text(x + 1, 0, info.name, S.bold);
     const parts = [formatTime(g.elapsed()), `${info.noun}s ${g.found}`, `deck ${g.deckCount}`];
     if (g.hintsUsed) parts.push(`hints ${g.hintsUsed}`);
@@ -610,7 +610,7 @@ export class App {
   /** Header shared by the history screens; returns the content column and width. */
   private historyFrame(scr: Screen, title: string, help: string): { x0: number; w: number } {
     const { w: W, h: H } = scr;
-    const x = scr.text(1, 0, " TRIO ", S.badge);
+    const x = scr.text(1, 0, " SWF ", S.badge);
     scr.text(x + 1, 0, title, S.bold);
     scr.center(0, W, H - 1, help, S.dim);
     const w = Math.min(W - 4, 72);

@@ -5,9 +5,9 @@ import { Terminal } from "./terminal.js";
 declare const __VERSION__: string | undefined;
 const VERSION = typeof __VERSION__ === "string" ? __VERSION__ : "dev";
 
-const HELP = `trio-tui ${VERSION}: find matching card groups in your terminal
+const HELP = `swf-tui ${VERSION}: find matching card groups in your terminal
 
-Usage: trio-tui [mode | history] [options]
+Usage: swf-tui [mode | history] [options]
 
 Modes: ${MODE_ORDER.join(", ")}   (start straight into a game)
 history   show statistics and past games
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   }
 
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stderr.write("trio-tui needs an interactive terminal.\n");
+    process.stderr.write("swf-tui needs an interactive terminal.\n");
     process.exitCode = 1;
     return;
   }
