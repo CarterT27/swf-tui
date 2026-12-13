@@ -4,10 +4,12 @@ A single-player card-matching game for the terminal. Find groups of cards where
 every feature (color, shape, shading, count) is all the same or all different.
 
 ```sh
-npx swf-tui           # menu
-npx swf-tui chain     # jump straight into a mode
-npx swf-tui history   # statistics and past games
+npx github:CarterT27/swf-tui           # menu
+npx github:CarterT27/swf-tui chain     # jump straight into a mode
+npx github:CarterT27/swf-tui history   # statistics and past games
 ```
+
+No clone needed: npx fetches the repo and builds it on first run (requires Node 18+).
 
 Cards are drawn as images in terminals that support the kitty graphics protocol
 (kitty, Ghostty, Rex, …) and as Unicode cards everywhere else. Use `--text` or
